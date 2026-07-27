@@ -1,0 +1,5 @@
+- `[x]` Add Media3 dependencies to `libs.versions.toml` and `build.gradle.kts`
+- `[x]` Add Internet permission to `AndroidManifest.xml`
+- `[x]` Remove broken `VideoView` code and implement `LiveVideoPlayer` in `MainActivity.kt`
+- `[x]` Delete unused `layout_cam.xml`
+- `[x]` Verify build
