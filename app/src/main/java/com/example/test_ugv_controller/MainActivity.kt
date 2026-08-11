@@ -3,6 +3,7 @@ package com.example.test_ugv_controller
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,14 +17,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -34,15 +41,23 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.test_ugv_controller.ui.theme.Test_UGV_controllerTheme
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 
 
-var setting1: Int = 0
+
+
+
+var setting1: String = "rtsp://127.0.0.1:8554/test"
+
+
 
 
 class MainActivity : ComponentActivity() {
@@ -96,7 +111,7 @@ fun MainScreen(navController: NavHostController) {
         }
     } else {
         Scaffold(modifier = Modifier.fillMaxSize()) {
-            innerPadding ->
+                innerPadding ->
             Row(modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(
@@ -134,79 +149,145 @@ fun MainScreen(navController: NavHostController) {
         }
     }
 }
+
+
+@Composable
+fun JoystickControl(
+    modifier: Modifier = Modifier,
+    onJoystickMove: (x: Float, y: Float) -> Unit
+) {
+    val context = LocalContext.current
+
+
+    val joystickView = remember {
+        joystick(context, null).apply {
+            // Deixar o joystick aberto a mudanças para o movimento
+            setJoystickListener(object : joystick.JoystickListener {
+                override fun onJoystickMove(x: Float, y: Float) {
+                    onJoystickMove(x, y)
+                }
+            })
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            joystickView
+        },
+        modifier = modifier
+            .size(200.dp) // adjust as needed
+    )
+}
 @Composable
 fun ScreenA(navController: NavHostController) {
+
+    var joyX by remember { mutableStateOf(0f) }
+    var joyY by remember { mutableStateOf(0f) }
 
     val configuration = LocalConfiguration.current
 
     configuration.orientation = Configuration.ORIENTATION_LANDSCAPE
 
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "Live Video Feed",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(16.dp)
-            )
 
-            // Replace with your actual stream URL (e.g., "rtsp://..." or "http://...")
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        Row (
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            horizontalArrangement = Arrangement.Center
+        ) {
             LiveVideoPlayer(
-                videoUrl = "https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
+                videoUrl = setting1,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(
-                onClick = { navController.popBackStack() },
-                modifier = Modifier.padding(bottom = 32.dp)
-            ) {
-                Text("Back")
+        }
+
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.End
+        ){
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.Bottom
+
+            ){
+                JoystickControl(
+                    modifier = Modifier.size(200.dp),
+                    onJoystickMove = { x, y ->
+                        joyX = x
+                        joyY = y
+
+                         //lembrar de enviar os valores por para controlo do ugv via wifi/udp
+                    }
+                )
+                Text("X: ${"%.2f".format(joyX)}  Y: ${"%.2f".format(joyY)}")
             }
         }
+
+        Row (
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            horizontalArrangement = Arrangement.End)
+        { Button(
+            onClick = { navController.popBackStack() },
+            modifier = Modifier.padding(bottom = 5.dp)
+        ) {
+            Text("Back")
+        }}
     }
 }
 
+
+fun sendCoords(x: Float,y: Float){
+
+    /*if connection send info*/
+}
 @OptIn(UnstableApi::class)
 @Composable
 fun LiveVideoPlayer(videoUrl: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
-    // Initialize ExoPlayer
+    // Iniciar o ExoPlayer
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
-            val mediaItem = MediaItem.fromUri(videoUrl)
-            setMediaItem(mediaItem)
+            val mediaSource = RtspMediaSource.Factory()
+                .createMediaSource(MediaItem.fromUri(videoUrl))
+            setMediaSource(mediaSource)
             prepare()
             playWhenReady = true
+
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    super.onPlayerError(error)
+                    android.util.Log.e("ExoPlayer", "Video Error: ${error.message}", error)
+                }
+            })
         }
     }
 
-    // Release player when leaving the screen
+    // Libertar o visualizador quando for mudado de ecra
     DisposableEffect(Unit) {
         onDispose {
             exoPlayer.release()
         }
     }
 
-    // Show the video in a PlayerView
+    // Mostrar o video
     AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                player = exoPlayer
-                useController = true // Set to false for a clean "feed only" look
-            }
-        },
+        factory = { PlayerView(it).apply { player = exoPlayer; useController = false /*apenas para não aparecer o pause do video*/; controllerAutoShow = false } },
         modifier = modifier.background(Color.Black)
     )
+
 }
 
 @Composable
 fun ScreenB(navController: NavHostController) {
+
+    val context = LocalContext.current
+    var textState by remember { mutableStateOf(setting1) }
+
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         Column(
             modifier = Modifier
@@ -215,8 +296,37 @@ fun ScreenB(navController: NavHostController) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = "Screen B", style = MaterialTheme.typography.headlineMedium)
+            Text(text = "Settings", style = MaterialTheme.typography.headlineMedium)
+
             Spacer(modifier = Modifier.height(16.dp))
+
+            TextField(
+                value = textState,
+                onValueChange = { textState = it },
+                label = { Text("Video URL / Setting1") },
+                modifier = Modifier.fillMaxWidth(0.8f)
+            )
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            //só pra debug
+            Text(text = "Url: $textState", style = MaterialTheme.typography.headlineMedium)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(onClick = {
+                setting1 = textState
+                Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show()
+
+            }) {
+                Text("Save")
+
+            }
+
+
+
+            Spacer(modifier = Modifier.height(32.dp))
+
             Button(onClick = { navController.popBackStack() }) {
                 Text("Back")
             }
