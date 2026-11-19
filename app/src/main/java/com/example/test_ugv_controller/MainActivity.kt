@@ -1,6 +1,6 @@
 package com.example.test_ugv_controller
 
-import android.R.id.message
+
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.Build
@@ -44,7 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
+
 import androidx.media3.ui.PlayerView
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -57,7 +57,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.nio.charset.Charset
+
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -70,13 +70,20 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.ButtonDefaults
-
-
-var setting1: String = "rtsp://10.178.131.10:8554/test"
-
-//var link: String = "android.resource://src/main/res/raw/kickback"
-
-var setting2: Boolean = true
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import androidx.core.content.ContextCompat
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.util.VLCVideoLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 
 var b_time by mutableStateOf(true)
@@ -85,10 +92,35 @@ var b_gps by mutableStateOf(true)
 var b_map by mutableStateOf(true)
 var b_fps by mutableStateOf(true)
 
+var b_distance by mutableStateOf(true)
+
+var b_coords by mutableStateOf(true)
+var b_speed by mutableStateOf(true)
+
+
+
+var b_model by mutableStateOf("yolov8n.pt")
+
 private var server_ip = "192.168.1.106"
 private var porta = 5005
 
+private var webSocket: WebSocket? = null
 
+var setting1: String = "rtsp://$server_ip:8554/stream"
+var setting2: Boolean = true
+private val WS_SERVER = "ws://$server_ip:8765"
+
+var phoneLat = 0.0
+var phoneLon = 0.0
+
+
+
+
+// Variáveis globais para guardar o socket e não o recriar a cada envio
+private var udpSocket: DatagramSocket? = null
+private var udpAddress: InetAddress? = null
+private var lastIp: String = ""
+private var lastPorta: Int = -1
 
 
 
@@ -115,9 +147,6 @@ fun AppNavigation() {
         composable("screenB") { ScreenB(navController) }
     }
 }
-
-private val WS_SERVER = "ws://10.178.131.10:8765"
-private var webSocket: WebSocket? = null
 
 
 
@@ -150,9 +179,7 @@ fun connectWebSocket() {
     }
 }
 
-fun sendCoordsWS(x: Float, y: Float) {
-    webSocket?.send("{\"x\":$x,\"y\":$y}")
-}
+
 @Composable
 fun MainScreen(navController: NavHostController) {
     val context = LocalContext.current
@@ -272,6 +299,7 @@ fun JoystickControl(
 
 fun startLocalHotspot(context: Context) {
 
+
     val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
     // O callback é necessário para saber quando o hotspot está pronto
@@ -304,15 +332,36 @@ fun startLocalHotspot(context: Context) {
 @Composable
 fun ScreenA(navController: NavHostController) {
 
+    LaunchedEffect(Unit) {
+        sendHudUDP()
+    }
+    val context = LocalContext.current
+
+//Criar
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted: Boolean ->
+        if (isGranted) {
+            Log.d("GPS", "Permissão de GPS obtida")
+        } else {
+            Log.e("GPS", "Permissão de GPS negada pelo utilizador")
+        }
+    }
+
+ //Premissão para localização
+    LaunchedEffect(Unit) {
+        permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        sendHudUDP()
+    }
+
     //A primeira vez que o screenA for aberto faz a ligação com o websocket
     LaunchedEffect(Unit) {
-        connectWebSocket()
-    }
-    //Quando sai da função apaga a a ligação com ela
-    DisposableEffect(Unit) {
-        onDispose {
-            webSocket?.close(1000, "Screen closed")
-            webSocket = null
+        while (true) {
+            getLocation(context) { lat, lon ->
+                phoneLat = lat
+                phoneLon = lon
+            }
+            kotlinx.coroutines.delay(2000)
         }
     }
 
@@ -364,10 +413,8 @@ fun ScreenA(navController: NavHostController) {
                     onJoystickMove = { x, y ->
                         joyX = x
                         joyY = y
+                        sendCoords(x,y,phoneLat,phoneLon)
 
-
-                        sendCoords(x,y)
-                        sendCoordsWS(x,y)
 
                         //lembrar de enviar os valores por para controlo do ugv via wifi/udp
                     }
@@ -387,33 +434,63 @@ fun ScreenA(navController: NavHostController) {
         }}
     }
 }
+fun getLocation(context: Context, onLocationResult: (Double, Double) -> Unit) {
+    val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
+    // Verificar permissão
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+        val location: Location? = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        if (location != null) {
+            onLocationResult(location.latitude, location.longitude)
+        }
+    } else {
+        Log.e("GPS", "Sem permissão para acessar o GPS")
+    }
+}
 
 @RequiresApi(Build.VERSION_CODES.KITKAT)
-fun sendCoords(x: Float, y: Float) {
-    Thread {
+fun sendCoords(x: Float, y: Float,phoneLat: Double, phoneLon: Double ){
+    CoroutineScope(Dispatchers.IO).launch { //Coroutine
         try {
-            val message = "$x,$y"
-            val buffer = message.toByteArray(Charsets.UTF_8)
-            val address = InetAddress.getByName(server_ip)
-            val packet = DatagramPacket(buffer, buffer.size, address, porta)
-            DatagramSocket().use { socket ->
-                socket.send(packet)
+            // Se for a primeira vez ou se tiver sido mudado o  ip/porta, recria o socket
+            if (udpSocket == null || lastIp != server_ip || lastPorta != porta) {
+                udpSocket?.close() // Fecha o antigo se existir
+                udpSocket = DatagramSocket()
+                udpAddress = InetAddress.getByName(server_ip)
+                lastIp = server_ip
+                lastPorta = porta
             }
+
+            val message = "$x,$y,$phoneLat,$phoneLon"
+            val buffer = message.toByteArray(Charsets.UTF_8)
+
+            // Cria o pacote com o endereço que já está guardado
+            val packet = DatagramPacket(buffer, buffer.size, udpAddress, porta)
+            udpSocket?.send(packet)
+
         } catch (e: Exception) {
             e.printStackTrace()
         }
-    }.start()
+    }
 }
 
-fun sendHudWS() {
-    val msg = """{"type":"hud","time":$b_time,"battery":$b_battery,"gps":$b_gps,"map":$b_map,"fps":$b_fps}"""
-    webSocket?.send(msg)
+fun sendHudUDP() {
+    val msg = "HUD:time:${if(b_time) 1 else 0},bat:${if(b_battery) 1 else 0},gps:${if(b_gps) 1 else 0},map:${if(b_map) 1 else 0},fps:${if(b_fps) 1 else 0},coords:${if (b_coords) 1 else 0},dist:${if(b_distance) 1 else 0},speed:${if (b_speed) 1 else 0},fps:${if (b_fps) 1 else 0}"
+    CoroutineScope(Dispatchers.IO).launch {
+        try {
+            if (udpSocket == null || lastIp != server_ip || lastPorta != porta) {
+                udpSocket?.close()
+                udpSocket = DatagramSocket()
+                udpAddress = InetAddress.getByName(server_ip)
+                lastIp = server_ip
+                lastPorta = porta
+            }
+            val buffer = msg.toByteArray(Charsets.UTF_8)
+            val packet = DatagramPacket(buffer, buffer.size, udpAddress, porta)
+            udpSocket?.send(packet)
+        } catch (e: Exception) { e.printStackTrace() }
+    }
 }
-
-
-
-
 
 
     /*if connection send info*/
@@ -421,50 +498,43 @@ fun sendHudWS() {
 @OptIn(UnstableApi::class)
 @Composable
 fun LiveVideoPlayerLive(videoUrl: String, modifier: Modifier = Modifier) {
-
     val context = LocalContext.current
 
-
-    val renderersFactory = DefaultRenderersFactory(context)
-        .setEnableDecoderFallback(true)
-
-    // Iniciar o ExoPlayer
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context, renderersFactory).build().apply {
-            val mediaSource = RtspMediaSource.Factory()
-                .createMediaSource(MediaItem.fromUri(videoUrl))
-            setMediaSource(mediaSource)
-            prepare()
-            playWhenReady = true
-
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    super.onPlayerError(error)
-                    android.util.Log.e("ExoPlayer", "Video Error: ${error.message}", error)
-                }
-            })
-        }
-    }
-
-    // Libertar o visualizador quando for mudado de ecra
-    DisposableEffect(Unit) {
-        onDispose {
-            exoPlayer.release()
-        }
-    }
-
-    // Mostrar o video
-    AndroidView(
-        factory = { PlayerView(it).apply {
-                    player = exoPlayer;
-                    useController = false /*apenas para não aparecer o pause do video*/;
-                    controllerAutoShow = false
-                    keepScreenOn = true
-        }
-                  },
-        modifier = modifier.background(Color.Black)
+    //Forçar TCP e reduzir lag(buffer)
+    val options = arrayListOf(
+        "--network-caching=150",
+        "--live-caching=150"
     )
 
+    val libVLC = remember { LibVLC(context, options) }
+    val mediaPlayer = remember { MediaPlayer(libVLC) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            mediaPlayer.stop()
+            mediaPlayer.release()
+            libVLC.release()
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            VLCVideoLayout(ctx).apply {
+                // Anexa as views ao player
+                mediaPlayer.attachViews(this, null, false, false)
+            }
+        },
+        update = { layout ->
+            // Garante que o player só inicia depois da view estar montada no ecrã
+            if (mediaPlayer.media == null) {
+                val media = Media(libVLC, android.net.Uri.parse(videoUrl))
+                media.setHWDecoderEnabled(true, false)
+                mediaPlayer.media = media
+                mediaPlayer.play()
+            }
+        },
+        modifier = modifier.background(Color.Black)
+    )
 }
 
 
@@ -541,7 +611,7 @@ fun ScreenB(navController: NavHostController) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween ) {
 
-                Button(onClick = {
+                Button(onClick = { //time----------------------------------------------------------------time
                     b_time = !b_time;
                     Toast.makeText(context, "Changed state to $b_time", Toast.LENGTH_SHORT).show()
                 }, colors = ButtonDefaults.buttonColors(
@@ -549,7 +619,7 @@ fun ScreenB(navController: NavHostController) {
                 )) {
                     Text("Time")
                 }
-                Button(onClick = {
+                Button(onClick = {//batteru-------------------------------------------------------------battery
                     b_battery = !b_battery;
                     Toast.makeText(context, "Changed state to $b_battery", Toast.LENGTH_SHORT)
                         .show()
@@ -558,7 +628,7 @@ fun ScreenB(navController: NavHostController) {
                 )) {
                     Text("Battery")
                 }
-                Button(onClick = {
+                Button(onClick = {//gps-----------------------------------------------------------------gps
                     b_gps = !b_gps;
                     Toast.makeText(context, "Changed state to $b_gps", Toast.LENGTH_SHORT).show()
                 }, colors = ButtonDefaults.buttonColors(
@@ -566,7 +636,7 @@ fun ScreenB(navController: NavHostController) {
                 )) {
                     Text("GPS")
                 }
-                Button(onClick = {
+                Button(onClick = {//map-----------------------------------------------------------------map
                     b_map = !b_map;
                     Toast.makeText(context, "Changed state to $b_map", Toast.LENGTH_SHORT).show()
                 }, colors = ButtonDefaults.buttonColors(
@@ -574,13 +644,29 @@ fun ScreenB(navController: NavHostController) {
                 )) {
                     Text("Map")
                 }
-                Button(onClick = {
+                Button(onClick = {//fps-----------------------------------------------------------------fps
                     b_fps = !b_fps;
                     Toast.makeText(context, "Changed state to $b_fps", Toast.LENGTH_SHORT).show()
                 }, colors = ButtonDefaults.buttonColors(
                     containerColor = if (b_fps) Color.Blue else Color.Red
                 )) {
                     Text("Fps")
+                }
+                Button(onClick = {//coords-----------------------------------------------------------------coords
+                    b_coords = !b_coords;
+                    Toast.makeText(context, "Changed state to $b_coords", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_coords) Color.Blue else Color.Red
+                )) {
+                    Text("Coords")
+                }
+                Button(onClick = {//speed-----------------------------------------------------------------speed
+                    b_speed = !b_speed;
+                    Toast.makeText(context, "Changed state to $b_speed", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_speed) Color.Blue else Color.Red
+                )) {
+                    Text("Speed")
                 }
             }
 
@@ -596,7 +682,7 @@ fun ScreenB(navController: NavHostController) {
                 modifier = Modifier.fillMaxWidth(0.8f)
             )
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
 
             /*DIFF*/
@@ -607,7 +693,7 @@ fun ScreenB(navController: NavHostController) {
                 modifier = Modifier.fillMaxWidth(0.8f)
             )
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             /*DIFF*/
             TextField(
@@ -617,12 +703,13 @@ fun ScreenB(navController: NavHostController) {
                 modifier = Modifier.fillMaxWidth(0.8f)
             )
 
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Row() {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Button(onClick = {
                     setting1 = textState
                     server_ip = textState2
+                    setting1 = "rtsp://$server_ip:8554/stream"
                     porta = textState3.toInt()
                     Toast.makeText(context, "Saved!", Toast.LENGTH_SHORT).show()
 
@@ -638,10 +725,41 @@ fun ScreenB(navController: NavHostController) {
                     Text("Thing")
                 }
             }
+
+            Text(text = "Model", style = MaterialTheme.typography.headlineMedium)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Button(onClick = {
+                    b_model = "None";
+                    Toast.makeText(context, "Changed state to $b_model", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_model == "None" ) Color.Blue else Color.Red
+                )) {
+                    Text("None")
+                }
+                Button(onClick = {
+                    b_model = "yolov8n.pt";
+                    Toast.makeText(context, "Changed state to $b_model", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_model == "yolov8n.pt") Color.Blue else Color.Red
+                )) {
+                    Text("yolov8n")
+                }
+                Button(onClick = {
+                    b_model = "yolov8n-oiv7.pt";
+                    Toast.makeText(context, "Changed state to $b_model", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_model == "yolov8n-oiv7.pt") Color.Blue else Color.Red
+                )) {
+                    Text("yolov8n-oiv7")
+                }
+            }
+
+
             Spacer(modifier = Modifier.height(32.dp))
 
             Button(onClick = {
-                sendHudWS();
+                sendHudUDP();
                 navController.popBackStack()
                 }) {
                     Text("Back")
