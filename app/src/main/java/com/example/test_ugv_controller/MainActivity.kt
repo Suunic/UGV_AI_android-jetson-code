@@ -58,16 +58,8 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import android.util.Log
 import android.content.Context
-import android.net.wifi.WifiManager
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.ButtonDefaults
 import kotlinx.coroutines.CoroutineScope
@@ -84,6 +76,7 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.util.VLCVideoLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import org.json.JSONObject
 
 
 var b_time by mutableStateOf(true)
@@ -97,6 +90,8 @@ var b_distance by mutableStateOf(true)
 var b_coords by mutableStateOf(true)
 var b_speed by mutableStateOf(true)
 
+var b_joy by mutableStateOf(true)
+
 
 
 var b_model by mutableStateOf("yolov8n.pt")
@@ -104,7 +99,6 @@ var b_model by mutableStateOf("yolov8n.pt")
 private var server_ip = "192.168.1.106"
 private var porta = 5005
 
-private var webSocket: WebSocket? = null
 
 var setting1: String = "rtsp://$server_ip:8554/stream"
 var setting2: Boolean = true
@@ -143,48 +137,22 @@ fun AppNavigation() {
     val navController = rememberNavController()
     NavHost(navController = navController, startDestination = "main") {
         composable("main") { MainScreen(navController) }
-        composable("screenA") { ScreenA(navController) }
-        composable("screenB") { ScreenB(navController) }
+        composable("screenA") { ScreenA(navController) } //Screen A é considerado o Controlo remoto/local para a teleoperação
+        composable("screenB") { ScreenB(navController) } //Screen B é considerado o menu de opções
     }
 }
 
 
 
-private val TAG = "WebSocket"
 
-fun connectWebSocket() {
-    try {
-        Log.d(TAG, "Tentando ligar a $WS_SERVER")
-        val client = OkHttpClient()
-        val request = Request.Builder().url(WS_SERVER).build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                Log.d(TAG, "WebSocket conectado com sucesso!")
-            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e(TAG, "Falha na ligação: ${t.message}", t)
-            }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                Log.d(TAG, "Mensagem recebida: $text")
-            }
-
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                Log.d(TAG, "WebSocket fechado: $code - $reason")
-            }
-        })
-    } catch (e: Exception) {
-        Log.e(TAG, "Erro ao criar WebSocket: ${e.message}", e)
-    }
-}
 
 
 @Composable
 fun MainScreen(navController: NavHostController) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    var tempButton by remember {mutableStateOf(false)}
 
     if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
         Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -196,24 +164,12 @@ fun MainScreen(navController: NavHostController) {
                 Text(text = "UGV Controller Main", style = MaterialTheme.typography.headlineMedium)
                 Spacer(modifier = Modifier.height(32.dp))
                 Button(onClick = { navController.navigate("screenA") }) {
-                    Text("Go to Screen A")
+                    Text("Controlo Remoto")
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(onClick = { navController.navigate("screenB") }) {
-                    Text("Go to Screen B")
+                    Text("Menu de opções")
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(onClick = {  tempButton = true}) {
-                    Text("Hotspot")
-                }
-
-                if(tempButton){
-                    Button(onClick = {tempButton = false; startLocalHotspot(context) }, modifier = Modifier.padding(16.dp) ) {
-                        Text("Hotspot")
-                    }
-                }
-
 
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(onClick = { (context as? Activity)?.finish() }) {
@@ -243,15 +199,11 @@ fun MainScreen(navController: NavHostController) {
 
 
                     Button(onClick = { navController.navigate("screenA") }) {
-                        Text("Go to Screen A")
+                        Text("Controlo Remoto")
                     }
 
                     Button(onClick = { navController.navigate("screenB") }) {
-                        Text("Go to Screen B")
-                    }
-
-                    Button(onClick = {  }) {
-                        Text("Hotspot")
+                        Text("Menu de opções")
                     }
 
                     Button(onClick = { (context as? Activity)?.finish() }) {
@@ -265,9 +217,6 @@ fun MainScreen(navController: NavHostController) {
         }
     }
 }
-
-
-
 
 @Composable
 fun JoystickControl(
@@ -297,47 +246,16 @@ fun JoystickControl(
     )
 }
 
-fun startLocalHotspot(context: Context) {
-
-
-    val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-
-    // O callback é necessário para saber quando o hotspot está pronto
-    val callback = object : WifiManager.LocalOnlyHotspotCallback() {
-        override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-            super.onStarted(reservation)
-            Log.d("Hotspot", "Hotspot apenas local iniciado com sucesso!")
-        }
-
-        override fun onStopped() {
-            super.onStopped()
-            Log.d("Hotspot", "Hotspot apenas local parado.")
-        }
-
-        override fun onFailed(reason: Int) {
-            super.onFailed(reason)
-            Log.e("Hotspot", "Falha ao iniciar o hotspot. Razão: $reason")
-        }
-    }
-
-    val handler = Handler(Looper.getMainLooper())
-
-    try {
-        wifiManager.startLocalOnlyHotspot(callback, handler)
-    } catch (e: SecurityException) {
-        Log.e("Hotspot", "Permissão em falta para iniciar o hotspot.", e)
-    }
-}
 
 @Composable
 fun ScreenA(navController: NavHostController) {
 
     LaunchedEffect(Unit) {
-        sendHudUDP()
+        sendinfoUDP()
     }
     val context = LocalContext.current
 
-//Criar
+    //Criar
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
@@ -348,13 +266,13 @@ fun ScreenA(navController: NavHostController) {
         }
     }
 
- //Premissão para localização
+    //Premissão para localização
     LaunchedEffect(Unit) {
         permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-        sendHudUDP()
+        sendinfoUDP()
     }
 
-    //A primeira vez que o screenA for aberto faz a ligação com o websocket
+    //A primeira vez que o screenA for aberto faz a ligação
     LaunchedEffect(Unit) {
         while (true) {
             getLocation(context) { lat, lon ->
@@ -460,8 +378,9 @@ fun sendCoords(x: Float, y: Float,phoneLat: Double, phoneLon: Double ){
                 lastIp = server_ip
                 lastPorta = porta
             }
+            val timest = System.currentTimeMillis()/1000.0
 
-            val message = "$x,$y,$phoneLat,$phoneLon"
+            val message = "$x,$y,$phoneLat,$phoneLon,$timest"
             val buffer = message.toByteArray(Charsets.UTF_8)
 
             // Cria o pacote com o endereço que já está guardado
@@ -474,8 +393,8 @@ fun sendCoords(x: Float, y: Float,phoneLat: Double, phoneLon: Double ){
     }
 }
 
-fun sendHudUDP() {
-    val msg = "HUD:time:${if(b_time) 1 else 0},bat:${if(b_battery) 1 else 0},gps:${if(b_gps) 1 else 0},map:${if(b_map) 1 else 0},fps:${if(b_fps) 1 else 0},coords:${if (b_coords) 1 else 0},dist:${if(b_distance) 1 else 0},speed:${if (b_speed) 1 else 0},fps:${if (b_fps) 1 else 0}"
+fun sendinfoUDP() {
+    val msg = "HUD:time:${if(b_time) 1 else 0},bat:${if(b_battery) 1 else 0},gps:${if(b_gps) 1 else 0},map:${if(b_map) 1 else 0},fps:${if(b_fps) 1 else 0},coords:${if (b_coords) 1 else 0},dist:${if(b_distance) 1 else 0},speed:${if (b_speed) 1 else 0},fps:${if (b_fps) 1 else 0},joy:${if (b_joy) 1 else 0},model:$b_model"
     CoroutineScope(Dispatchers.IO).launch {
         try {
             if (udpSocket == null || lastIp != server_ip || lastPorta != porta) {
@@ -502,8 +421,12 @@ fun LiveVideoPlayerLive(videoUrl: String, modifier: Modifier = Modifier) {
 
     //Forçar TCP e reduzir lag(buffer)
     val options = arrayListOf(
-        "--network-caching=150",
-        "--live-caching=150"
+        "--network-caching=50",       // Reduz o buffer de rede ao mínimo (50ms)
+        "--live-caching=50",          // Cache da stream
+        "--clock-jitter=0",           // Desliga a compensação de variação de rede
+        "--clock-synchro=0",          // Não tenta sincronizar o vídeo com o relógio do telemóvel
+        "--drop-late-frames",
+        //"--skip-frames" -- adicionar se continuar com lag
     )
 
     val libVLC = remember { LibVLC(context, options) }
@@ -584,6 +507,35 @@ fun LiveVideoPlayerVid(linkVid: String, modifier: Modifier = Modifier) {
 
 
 }
+fun ouvirAnuncioIP(onIpRecebido: (String) -> Unit) {
+    CoroutineScope(Dispatchers.IO).launch {
+        try {
+            // Abrir o socket
+            val socket = DatagramSocket(5007)
+            val buffer = ByteArray(1024)
+            val packet = DatagramPacket(buffer, buffer.size)
+
+            Log.d("UDP_DISCOVERY", "À espera do ip do UGV na porta 5007...")
+
+            while (true) {
+                // Fica á espera até receber o pacote
+                socket.receive(packet)
+                val mensagem = String(packet.data, 0, packet.length)
+                Log.d("UDP_DISCOVERY", "Mensagem recebida: $mensagem")
+                // Verificar se é a nossa mensagem enviada
+                if (mensagem.contains("IP")) {
+                    val json = JSONObject(mensagem)
+                    val ipDescoberto = json.getString("ip")
+
+                    // Chama a função de callback para atualizar a variável
+                    onIpRecebido(ipDescoberto)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("UDP_searcher", "Erro no socket de descoberta: ${e.message}")
+        }
+    }
+}
 
 
 @Composable
@@ -593,6 +545,21 @@ fun ScreenB(navController: NavHostController) {
     var textState by remember { mutableStateOf(setting1) }
     var textState2 by remember { mutableStateOf(server_ip) }
     var textState3: String by remember { mutableStateOf(porta.toString()) }
+
+    LaunchedEffect(Unit) {
+        ouvirAnuncioIP { ipDescoberto ->
+            CoroutineScope(Dispatchers.Main).launch {
+                // Atualizar as variáveis globais
+                server_ip = ipDescoberto
+                setting1 = "rtsp://$server_ip:8554/stream"
+                // Atualizar os campos
+                textState = setting1
+                textState2 = ipDescoberto
+                // Avisa o utilizador
+                Toast.makeText(context, "IP UGV: $ipDescoberto", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
         Column(
@@ -668,6 +635,24 @@ fun ScreenB(navController: NavHostController) {
                 )) {
                     Text("Speed")
                 }
+                Button(onClick = {//joystick-------------------------------------------------------------joystick
+                    b_joy = !b_joy;
+                    Toast.makeText(context, "Changed state to $b_joy", Toast.LENGTH_SHORT)
+                        .show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_joy) Color.Blue else Color.Red
+                )) {
+                    Text("Joystick")
+                }
+                Button(onClick = {//joystick-------------------------------------------------------------joystick
+                    b_distance = !b_distance;
+                    Toast.makeText(context, "Changed state to $b_distance", Toast.LENGTH_SHORT)
+                        .show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_distance) Color.Blue else Color.Red
+                )) {
+                    Text("Distance")
+                }
             }
 
 
@@ -722,7 +707,7 @@ fun ScreenB(navController: NavHostController) {
                     setting2 = !setting2;
                     Toast.makeText(context, "Changed state to $setting2", Toast.LENGTH_SHORT).show()
                 }) {
-                    Text("Thing")
+                    Text("Test")
                 }
             }
 
@@ -736,6 +721,14 @@ fun ScreenB(navController: NavHostController) {
                     containerColor = if (b_model == "None" ) Color.Blue else Color.Red
                 )) {
                     Text("None")
+                }
+                Button(onClick = {
+                    b_model = "yolov8n.engine";
+                    Toast.makeText(context, "Changed state to $b_model", Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(
+                    containerColor = if (b_model == "yolov8n.engine") Color.Blue else Color.Red
+                )) {
+                    Text("yolov8n (.engine)")
                 }
                 Button(onClick = {
                     b_model = "yolov8n.pt";
@@ -759,7 +752,7 @@ fun ScreenB(navController: NavHostController) {
             Spacer(modifier = Modifier.height(32.dp))
 
             Button(onClick = {
-                sendHudUDP();
+                sendinfoUDP();
                 navController.popBackStack()
                 }) {
                     Text("Back")
