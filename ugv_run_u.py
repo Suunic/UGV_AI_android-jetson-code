@@ -94,6 +94,7 @@ class Telemetry:
         self.show_dist = False
         self.show_joystick = True
         self.show_objects = True
+        self.last_update = time.time()
 
 # Instância global (para ser atualizada por outras threads)
 telemetry = Telemetry()
@@ -346,15 +347,20 @@ def mavlink_thread():
         )
         
         while True:
-            # Enviar comandos do joystick para o Pixhawk
-            steer_pwm = int(1500 - (telemetry.joystick_x * 500))    # Canal 5 (Side) - 6 do Pixhawk
-            throttle_pwm = int(1500 + (telemetry.joystick_y * 500)) # Canal 4 (Throttle) - 5 do Pixhawk
+            tempo_sem_update = (time.time() - master.last_update)*1000
+            if telemetry.ping < 1000 and tempo_sem_update < 1000: #Se o ping for menor que 1000ms, envia comandos do joystick para o Pixhawk
+                # Enviar comandos do joystick para o Pixhawk
+                steer_pwm = int(1500 - (telemetry.joystick_x * 500))    # Canal 5 (Side) - 6 do Pixhawk
+                throttle_pwm = int(1500 + (telemetry.joystick_y * 400)) # Canal 4 (Throttle) - 5 do Pixhawk
 
-            print(f"Sterr:{steer_pwm}| Throttle {throttle_pwm}")
+                print(f"Sterr:{steer_pwm}| Throttle {throttle_pwm}")
+            else :
+                steer_pwm = 1500
+                throttle_pwm = 1500
+                print(f"Ping alto ({telemetry.ping}ms) ou conexão perdida. Comandos não enviados para o Pixhawk.")
             
             
  
-
             master.mav.rc_channels_override_send(master.target_system,master.target_component, 65535,65535,65535,65535,steer_pwm,throttle_pwm,65535,65535)#0-7
 
             
