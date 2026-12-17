@@ -419,7 +419,7 @@ fun sendinfoUDP() {
 fun LiveVideoPlayerLive(videoUrl: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
 
-    //Forçar TCP e reduzir lag(buffer)
+
     val options = arrayListOf(
         "--network-caching=50",       // Reduz o buffer de rede ao mínimo (50ms)
         "--live-caching=50",          // Cache da stream
@@ -749,7 +749,7 @@ fun ScreenB(navController: NavHostController) {
             }
 
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Button(onClick = {
                 sendinfoUDP();
